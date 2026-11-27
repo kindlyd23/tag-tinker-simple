@@ -1,0 +1,373 @@
+diff -ruN -x README-LITE.md -x lite.patch orig/TagTinker-main/application.fam TagTinker-main/application.fam
+--- orig/TagTinker-main/application.fam	2026-09-17 15:32:17.000000000 +0000
++++ TagTinker-main/application.fam	2026-11-26 19:24:36.259315095 +0000
+@@ -1,6 +1,6 @@
+ App(
+     appid="tagtinker",
+-    name="TagTinker",
++    name="TagTinker Lite",
+     apptype=FlipperAppType.EXTERNAL,
+     entry_point="tagtinker_app_main",
+     requires=["gui", "notification", "dialogs", "storage", "bt", "nfc", "expansion"],
+@@ -8,10 +8,11 @@
+     fap_icon="tagtinker_10px.png",
+     fap_category="Infrared",
+     fap_author="i12bp8",
+-    fap_description="Educational ESL study tool for owned hardware",
++    fap_description="Simplified TagTinker: send images to ESL tags you own",
+     fap_version="2.1",
+     sources=[
+         "tagtinker_app.c",
++        "splash/tagtinker_splash.c",
+         "ir/tagtinker_ir.c",
+         "protocol/tagtinker_proto.c",
+         "scenes/tagtinker_scene.c",
+diff -ruN -x README-LITE.md -x lite.patch orig/TagTinker-main/scenes/tagtinker_scene_synced_image_list.c TagTinker-main/scenes/tagtinker_scene_synced_image_list.c
+--- orig/TagTinker-main/scenes/tagtinker_scene_synced_image_list.c	2026-09-17 15:32:17.000000000 +0000
++++ TagTinker-main/scenes/tagtinker_scene_synced_image_list.c	2026-11-26 19:20:13.340669160 +0000
+@@ -260,7 +260,8 @@
+     app->color_clear = false;
+     tagtinker_prepare_bmp_tx(
+         app, target->plid, image->image_path, image->width, image->height, image->page);
+-    scene_manager_next_scene(app->scene_manager, TagTinkerSceneImageOptions);
++    app->tx_spam = false;
++    scene_manager_next_scene(app->scene_manager, TagTinkerSceneTransmit);
+     return true;
+ }
+ 
+diff -ruN -x README-LITE.md -x lite.patch orig/TagTinker-main/scenes/tagtinker_scene_target_actions.c TagTinker-main/scenes/tagtinker_scene_target_actions.c
+--- orig/TagTinker-main/scenes/tagtinker_scene_target_actions.c	2026-09-17 15:32:17.000000000 +0000
++++ TagTinker-main/scenes/tagtinker_scene_target_actions.c	2026-11-26 19:20:13.340527441 +0000
+@@ -90,13 +90,8 @@
+         "%s",
+         (target && target->name[0]) ? target->name : "Target");
+     submenu_set_header(app->submenu, header);
+-    submenu_add_item(app->submenu, "Show Tag Info", TagTinkerTargetDetails, target_actions_cb, app);
+-    submenu_add_item(app->submenu, "Rename Tag", TagTinkerTargetRename, target_actions_cb, app);
+-
+     if(allow_graphics) {
+-        submenu_add_item(app->submenu, "Set Text", TagTinkerTargetPushText, target_actions_cb, app);
+-        submenu_add_item(app->submenu, "Set Image", TagTinkerTargetPushSyncedImage, target_actions_cb, app);
+-        submenu_add_item(app->submenu, "WiFi Plugins", TagTinkerTargetWifiPlugins, target_actions_cb, app);
++        submenu_add_item(app->submenu, "Send Image", TagTinkerTargetPushSyncedImage, target_actions_cb, app);
+     }
+ 
+     /* An unknown type has no table profile; let the user give it a size so the
+@@ -107,7 +102,8 @@
+             app->submenu, "Set Custom Size", TagTinkerTargetCustomSize, target_actions_cb, app);
+     }
+ 
+-    submenu_add_item(app->submenu, "LED Test", TagTinkerTargetPingFlash, target_actions_cb, app);
++    submenu_add_item(app->submenu, "Flash Tag LED (test)", TagTinkerTargetPingFlash, target_actions_cb, app);
++    submenu_add_item(app->submenu, "Tag Info", TagTinkerTargetDetails, target_actions_cb, app);
+     submenu_add_item(app->submenu, "Delete Tag", TagTinkerTargetDeleteTag, target_actions_cb, app);
+ 
+     view_dispatcher_switch_to_view(app->view_dispatcher, TagTinkerViewSubmenu);
+diff -ruN -x README-LITE.md -x lite.patch orig/TagTinker-main/scenes/tagtinker_scene_target_menu.c TagTinker-main/scenes/tagtinker_scene_target_menu.c
+--- orig/TagTinker-main/scenes/tagtinker_scene_target_menu.c	2026-09-17 15:32:17.000000000 +0000
++++ TagTinker-main/scenes/tagtinker_scene_target_menu.c	2026-11-26 19:20:13.340250816 +0000
+@@ -18,11 +18,10 @@
+     TagTinkerApp* app = ctx;
+ 
+     submenu_reset(app->submenu);
+-    submenu_set_header(app->submenu, "Targeted Payloads");
++    submenu_set_header(app->submenu, "My Tags");
+ 
+     /* Add new target */
+-    submenu_add_item(app->submenu, "+ Scan NFC", TargetMenuScanNfc, target_menu_cb, app);
+-    submenu_add_item(app->submenu, "+ Type Barcode", TargetMenuAddNew, target_menu_cb, app);
++    submenu_add_item(app->submenu, "+ Add Tag (barcode)", TargetMenuAddNew, target_menu_cb, app);
+ 
+     /* List saved targets */
+     for(uint8_t i = 0; i < app->target_count; i++) {
+diff -ruN -x README-LITE.md -x lite.patch orig/TagTinker-main/scenes/tagtinker_scene_warning.c TagTinker-main/scenes/tagtinker_scene_warning.c
+--- orig/TagTinker-main/scenes/tagtinker_scene_warning.c	2026-09-17 15:32:17.000000000 +0000
++++ TagTinker-main/scenes/tagtinker_scene_warning.c	2026-11-26 19:20:13.338902153 +0000
+@@ -152,7 +152,7 @@
+     if(event.type == SceneManagerEventTypeCustom &&
+        event.event == TagTinkerStartupWarningContinue) {
+         scene_manager_search_and_switch_to_another_scene(
+-            app->scene_manager, TagTinkerSceneMainMenu);
++            app->scene_manager, TagTinkerSceneTargetMenu);
+         return true;
+     }
+ 
+diff -ruN -x README-LITE.md -x lite.patch orig/TagTinker-main/splash/tagtinker_splash.c TagTinker-main/splash/tagtinker_splash.c
+--- orig/TagTinker-main/splash/tagtinker_splash.c	1970-01-01 00:00:00.000000000 +0000
++++ TagTinker-main/splash/tagtinker_splash.c	2026-11-26 19:24:36.246931243 +0000
+@@ -0,0 +1,156 @@
++/*
++ * Startup animation: the mask fades in, its eyes flicker on, it slides to the
++ * right and the title types out. Drawn as orange on black: lit pixels are
++ * "off" pixels, so the backlight shows through them.
++ */
++
++#include "tagtinker_splash.h"
++#include "tagtinker_splash_face.h"
++
++#include <furi.h>
++#include <gui/gui.h>
++#include <input/input.h>
++#include <string.h>
++
++#define SPLASH_FRAME_MS     80U
++#define SPLASH_FRAMES       38U
++#define SPLASH_FADE_FRAMES  8U
++#define SPLASH_SLIDE_START  14U
++#define SPLASH_SLIDE_FRAMES 5U
++#define SPLASH_TEXT_START   19U
++#define SPLASH_BAR_START    24U
++
++#define SPLASH_SCREEN_W   128
++#define SPLASH_FACE_X_MID ((SPLASH_SCREEN_W - SPLASH_FACE_W) / 2)
++#define SPLASH_FACE_X_END (SPLASH_SCREEN_W - SPLASH_FACE_W)
++
++#define SPLASH_BAR_X 3
++#define SPLASH_BAR_Y 52
++#define SPLASH_BAR_W 46
++
++/* 4x4 ordered-dither thresholds, used for the fade-in dissolve. */
++static const uint8_t splash_bayer[4][4] = {
++    {0, 8, 2, 10},
++    {12, 4, 14, 6},
++    {3, 11, 1, 9},
++    {15, 7, 13, 5},
++};
++
++/* One character per frame: '1' = eyes lit. */
++static const char splash_eyes[] = "000000101011011111111111111111111111111111";
++
++typedef struct {
++    volatile uint8_t frame;
++    volatile bool skip;
++} SplashCtx;
++
++static void splash_draw_eye(Canvas* canvas, int32_t cx, int32_t cy, uint8_t frame) {
++    const size_t r = 5U + ((frame >> 1) & 1U);
++    canvas_set_color(canvas, ColorWhite);
++    canvas_draw_disc(canvas, cx, cy, r);
++    canvas_set_color(canvas, ColorBlack);
++    canvas_draw_circle(canvas, cx, cy, 3);
++    canvas_set_color(canvas, ColorWhite);
++    canvas_draw_dot(canvas, cx, cy);
++}
++
++/* Draws up to *remaining characters of text, then reduces *remaining. */
++static void splash_draw_typed(
++    Canvas* canvas,
++    uint8_t x,
++    uint8_t y,
++    const char* text,
++    uint8_t* remaining) {
++    char buf[12];
++    size_t len = strlen(text);
++    if(len > sizeof(buf) - 1U) len = sizeof(buf) - 1U;
++    const size_t show = (*remaining < len) ? *remaining : len;
++    if(show == 0U) return;
++    memcpy(buf, text, show);
++    buf[show] = '\0';
++    canvas_draw_str(canvas, x, y, buf);
++    *remaining = (uint8_t)(*remaining - show);
++}
++
++static void splash_draw_cb(Canvas* canvas, void* context) {
++    const SplashCtx* s = context;
++    const uint8_t f = s->frame;
++
++    canvas_set_color(canvas, ColorBlack);
++    canvas_draw_box(canvas, 0, 0, SPLASH_SCREEN_W, 64);
++    canvas_set_color(canvas, ColorWhite);
++
++    /* The face starts centred and slides to the right edge. */
++    int32_t face_x = SPLASH_FACE_X_MID;
++    if(f >= SPLASH_SLIDE_START) {
++        const uint8_t step = (uint8_t)(f - SPLASH_SLIDE_START);
++        face_x = (step >= SPLASH_SLIDE_FRAMES) ?
++                     SPLASH_FACE_X_END :
++                     SPLASH_FACE_X_MID +
++                         (SPLASH_FACE_X_END - SPLASH_FACE_X_MID) * step / SPLASH_SLIDE_FRAMES;
++    }
++
++    /* Dissolve in with an ordered dither. */
++    const uint8_t level =
++        (f >= SPLASH_FADE_FRAMES) ? 16U : (uint8_t)(f * 16U / SPLASH_FADE_FRAMES);
++    for(uint8_t y = 0; y < SPLASH_FACE_H; y++) {
++        for(uint8_t x = 0; x < SPLASH_FACE_W; x++) {
++            const uint8_t bits = splash_face[y * SPLASH_FACE_ROW_BYTES + (x >> 3)];
++            if(((bits >> (x & 7U)) & 1U) && level > splash_bayer[y & 3U][x & 3U]) {
++                canvas_draw_dot(canvas, face_x + x, y);
++            }
++        }
++    }
++
++    /* Eyes flicker on. */
++    const size_t eyes_len = sizeof(splash_eyes) - 1U;
++    if(splash_eyes[(f < eyes_len) ? f : eyes_len - 1U] == '1') {
++        splash_draw_eye(canvas, face_x + SPLASH_EYE_L_X, SPLASH_EYE_L_Y, f);
++        splash_draw_eye(canvas, face_x + SPLASH_EYE_R_X, SPLASH_EYE_R_Y, f);
++    }
++
++    /* Title types out on the left once the face has moved over. */
++    if(f >= SPLASH_TEXT_START) {
++        uint8_t remaining = (uint8_t)((f - SPLASH_TEXT_START) * 2U);
++        canvas_set_color(canvas, ColorWhite);
++        canvas_set_font(canvas, FontPrimary);
++        splash_draw_typed(canvas, 3, 18, "TAG", &remaining);
++        splash_draw_typed(canvas, 3, 31, "TINKER", &remaining);
++        canvas_set_font(canvas, FontSecondary);
++        splash_draw_typed(canvas, 3, 44, "LITE", &remaining);
++    }
++
++    if(f >= SPLASH_BAR_START) {
++        const uint8_t span = (uint8_t)(SPLASH_FRAMES - 1U - SPLASH_BAR_START);
++        uint8_t fill = (uint8_t)((f - SPLASH_BAR_START) * (SPLASH_BAR_W - 2U) / span);
++        if(fill > SPLASH_BAR_W - 2U) fill = SPLASH_BAR_W - 2U;
++        canvas_set_color(canvas, ColorWhite);
++        canvas_draw_frame(canvas, SPLASH_BAR_X, SPLASH_BAR_Y, SPLASH_BAR_W, 6);
++        canvas_draw_box(canvas, SPLASH_BAR_X + 1, SPLASH_BAR_Y + 1, fill, 4);
++    }
++}
++
++static void splash_input_cb(InputEvent* event, void* context) {
++    SplashCtx* s = context;
++    if(event->type == InputTypePress) s->skip = true;
++}
++
++void tagtinker_splash_play(void) {
++    SplashCtx ctx = {.frame = 0, .skip = false};
++
++    Gui* gui = furi_record_open(RECORD_GUI);
++    ViewPort* view_port = view_port_alloc();
++    view_port_draw_callback_set(view_port, splash_draw_cb, &ctx);
++    view_port_input_callback_set(view_port, splash_input_cb, &ctx);
++    gui_add_view_port(gui, view_port, GuiLayerFullscreen);
++
++    for(uint8_t f = 0; f < SPLASH_FRAMES && !ctx.skip; f++) {
++        ctx.frame = f;
++        view_port_update(view_port);
++        furi_delay_ms(SPLASH_FRAME_MS);
++    }
++
++    gui_remove_view_port(gui, view_port);
++    view_port_free(view_port);
++    furi_record_close(RECORD_GUI);
++}
+diff -ruN -x README-LITE.md -x lite.patch orig/TagTinker-main/splash/tagtinker_splash.h TagTinker-main/splash/tagtinker_splash.h
+--- orig/TagTinker-main/splash/tagtinker_splash.h	1970-01-01 00:00:00.000000000 +0000
++++ TagTinker-main/splash/tagtinker_splash.h	2026-11-26 19:24:36.246017191 +0000
+@@ -0,0 +1,8 @@
++/*
++ * Startup animation for TagTinker Lite.
++ * Any key press skips it.
++ */
++
++#pragma once
++
++void tagtinker_splash_play(void);
+diff -ruN -x README-LITE.md -x lite.patch orig/TagTinker-main/splash/tagtinker_splash_face.h TagTinker-main/splash/tagtinker_splash_face.h
+--- orig/TagTinker-main/splash/tagtinker_splash_face.h	1970-01-01 00:00:00.000000000 +0000
++++ TagTinker-main/splash/tagtinker_splash_face.h	2026-11-26 19:24:36.245161083 +0000
+@@ -0,0 +1,75 @@
++/*
++ * Startup animation face, generated from the supplied artwork.
++ * 1 bit per pixel, LSB first, rows padded to whole bytes. A set bit is a
++ * "lit" (orange) pixel; the rest of the screen is black.
++ */
++#pragma once
++
++#include <stdint.h>
++
++#define SPLASH_FACE_W 74
++#define SPLASH_FACE_H 64
++#define SPLASH_FACE_ROW_BYTES 10
++
++/* Eye centres inside the face bitmap. */
++#define SPLASH_EYE_L_X 20
++#define SPLASH_EYE_L_Y 18
++#define SPLASH_EYE_R_X 56
++#define SPLASH_EYE_R_Y 18
++
++static const uint8_t splash_face[SPLASH_FACE_ROW_BYTES * SPLASH_FACE_H] = {
++    0x00, 0x00, 0x00, 0xC0, 0xFF, 0x00, 0x00, 0xE0, 0x01, 0x00, 0x00, 0x00,
++    0x00, 0x80, 0xFF, 0x00, 0x00, 0x60, 0x01, 0x00, 0x00, 0x00, 0x00, 0x80,
++    0xFF, 0x00, 0x00, 0x70, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xFF, 0x00,
++    0x00, 0x70, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x70,
++    0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x01, 0x00, 0x38, 0x02, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0xFF, 0x01, 0x00, 0x3C, 0x02, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0xFE, 0x01, 0x00, 0x1E, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0xFC, 0x01, 0x00, 0x0E, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0xDC, 0x01,
++    0x00, 0x07, 0x00, 0x00, 0x00, 0x80, 0xC7, 0x03, 0xDC, 0x01, 0x78, 0x3C,
++    0x00, 0x00, 0x00, 0x68, 0x00, 0x0C, 0xDC, 0x01, 0x07, 0xC0, 0x00, 0x00,
++    0x00, 0x18, 0x00, 0x10, 0x9C, 0x81, 0x01, 0x00, 0x01, 0x00, 0x00, 0x0C,
++    0x00, 0x20, 0x98, 0x83, 0x00, 0x00, 0x02, 0x00, 0x00, 0x04, 0x00, 0x40,
++    0xB8, 0x51, 0x00, 0x00, 0x04, 0x00, 0x00, 0x06, 0x00, 0xC0, 0x10, 0x79,
++    0x00, 0x00, 0x0C, 0x00, 0x00, 0x02, 0x00, 0x80, 0x00, 0x34, 0x00, 0x00,
++    0x08, 0x00, 0x00, 0x02, 0x00, 0x80, 0x09, 0x3A, 0x00, 0x00, 0x08, 0x00,
++    0x00, 0x03, 0x00, 0x80, 0x09, 0x3A, 0x00, 0x00, 0x18, 0x00, 0x00, 0x02,
++    0x00, 0x80, 0x01, 0x38, 0x00, 0x00, 0x18, 0x00, 0x00, 0x02, 0x00, 0x80,
++    0x18, 0x22, 0x00, 0x00, 0x38, 0x00, 0x00, 0x06, 0x00, 0xC0, 0x18, 0x67,
++    0x00, 0x00, 0x3C, 0x00, 0x00, 0x04, 0x00, 0xC0, 0x88, 0x47, 0x00, 0x00,
++    0x3C, 0x00, 0x00, 0x0A, 0x00, 0x20, 0xD8, 0x8F, 0x00, 0x00, 0x1A, 0x00,
++    0x00, 0x10, 0x00, 0x10, 0x6C, 0x1F, 0x01, 0x00, 0x07, 0x00, 0x00, 0x62,
++    0x00, 0x0C, 0xCC, 0x3F, 0x06, 0xC0, 0x03, 0x00, 0x00, 0x80, 0xC7, 0x03,
++    0xFC, 0x7F, 0x78, 0xBC, 0x03, 0x00, 0x00, 0x00, 0x10, 0x00, 0xFC, 0xFF,
++    0x00, 0xFF, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFC, 0xFF, 0x00, 0x9E,
++    0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xEC, 0xFF, 0x00, 0x1C, 0x01, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0xFE, 0xFF, 0x00, 0xB8, 0x01, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0xFE, 0xFF, 0x01, 0xF0, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0xFE, 0xFF, 0x03, 0xF0, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFE, 0xFF,
++    0x03, 0xE0, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFC, 0xFF, 0x03, 0xE0,
++    0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFC, 0xFB, 0x03, 0xE0, 0x03, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0xFC, 0xFF, 0x01, 0xC0, 0x03, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0xFC, 0xFF, 0x01, 0xC0, 0x03, 0x00, 0x80, 0x00, 0x00, 0x00,
++    0x80, 0x60, 0x00, 0xC0, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0xC0, 0x01, 0x00, 0x00, 0x0E, 0x18, 0x00, 0x00, 0x00, 0x00, 0x80,
++    0x00, 0x00, 0x00, 0x7E, 0xFE, 0xE3, 0xFE, 0xFF, 0xFF, 0x80, 0x00, 0x00,
++    0x00, 0xFE, 0xF1, 0xFF, 0xFF, 0xFF, 0xFF, 0x3B, 0x00, 0x00, 0x00, 0xFC,
++    0xE7, 0xFF, 0xFF, 0xFF, 0xFF, 0x3F, 0x08, 0x00, 0x00, 0xFC, 0xFF, 0xFF,
++    0xFF, 0xFE, 0xFF, 0xFF, 0x0F, 0x00, 0x00, 0xD8, 0xFF, 0xFF, 0x00, 0x40,
++    0xFE, 0xFF, 0x0F, 0x00, 0x00, 0xD8, 0x0F, 0x4C, 0x00, 0x00, 0xC8, 0xFF,
++    0x03, 0x00, 0x00, 0x98, 0x0C, 0xE0, 0x76, 0xCE, 0x03, 0xFF, 0x01, 0x00,
++    0x00, 0x9C, 0x08, 0xE0, 0xFF, 0xFF, 0x03, 0xF1, 0x01, 0x00, 0x00, 0x9C,
++    0x00, 0xE0, 0xFF, 0xFF, 0x03, 0xF0, 0x01, 0x00, 0x00, 0x9C, 0x14, 0x60,
++    0xFE, 0x3F, 0x03, 0x00, 0x04, 0x00, 0x00, 0xBC, 0x1D, 0x60, 0xF0, 0x07,
++    0x03, 0x80, 0x06, 0x00, 0x00, 0xB8, 0x3F, 0xE0, 0x00, 0x80, 0x87, 0xF0,
++    0x06, 0x00, 0x00, 0xF8, 0x3F, 0xF0, 0x00, 0x80, 0x87, 0xF9, 0x07, 0x00,
++    0x00, 0xE0, 0x3F, 0xE0, 0x01, 0x80, 0x87, 0xFD, 0x03, 0x00, 0x00, 0x00,
++    0x3F, 0xE0, 0x01, 0x80, 0x03, 0xFD, 0x03, 0x00, 0x00, 0x00, 0xFE, 0xC0,
++    0x01, 0x80, 0x01, 0xF7, 0x03, 0x00, 0x00, 0x00, 0xFC, 0xC1, 0x01, 0xC0,
++    0x81, 0xFF, 0x01, 0x00, 0x00, 0x00, 0xE0, 0x87, 0x01, 0x80, 0x81, 0xFF,
++    0x00, 0x00, 0x00, 0x00, 0xC0, 0x0F, 0x00, 0x00, 0xF0, 0x7F, 0x00, 0x00,
++    0x00, 0x00, 0xC0, 0x0F, 0x00, 0x00, 0xF8, 0x0F, 0x00, 0x00, 0x00, 0x00,
++    0x80, 0x3F, 0x00, 0x00, 0xFC, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF,
++    0x01, 0x00, 0xFE, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC6, 0x07, 0x00,
++    0xFF, 0x00, 0x00, 0x00,
++};
+diff -ruN -x README-LITE.md -x lite.patch orig/TagTinker-main/tagtinker_app.c TagTinker-main/tagtinker_app.c
+--- orig/TagTinker-main/tagtinker_app.c	2026-09-17 15:32:17.000000000 +0000
++++ TagTinker-main/tagtinker_app.c	2026-11-26 19:24:36.258973480 +0000
+@@ -11,6 +11,7 @@
+  */
+ 
+ #include "tagtinker_app.h"
++#include "splash/tagtinker_splash.h"
+ 
+ #define TAGTINKER_WEB_JOB_PATH APP_DATA_PATH("web_job.txt")
+ 
+@@ -968,6 +969,7 @@
+ 
+ int32_t tagtinker_app_main(void* p) {
+     UNUSED(p);
++    tagtinker_splash_play();
+     TagTinkerApp* app = app_alloc();
+     bool web_job_ready = tagtinker_try_consume_web_job(app);
+ 
+@@ -976,7 +978,7 @@
+     } else if(app->show_startup_warning) {
+         scene_manager_next_scene(app->scene_manager, TagTinkerSceneWarning);
+     } else {
+-        scene_manager_next_scene(app->scene_manager, TagTinkerSceneMainMenu);
++        scene_manager_next_scene(app->scene_manager, TagTinkerSceneTargetMenu);
+     }
+ 
+     view_dispatcher_run(app->view_dispatcher);
